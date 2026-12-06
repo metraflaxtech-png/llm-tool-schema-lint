@@ -139,6 +139,12 @@ python3 -m pytest
 
 CI runs on Linux (Python 3.10–3.13), macOS, and Windows. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [good first issues](https://github.com/metraflaxtech-png/llm-tool-schema-lint/labels/good%20first%20issue). Questions or ideas? Open a [discussion](https://github.com/metraflaxtech-png/llm-tool-schema-lint/discussions). Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
+## Contributors
+
+Thanks to everyone who has contributed:
+
+- [@suirindo](https://github.com/suirindo) — TSL019 lint for default values that do not match their schema
+
 ## License
 
 [MIT](LICENSE) © 2026 Sangram More
