@@ -1,0 +1,34 @@
+[
+  {
+    "name": "run",
+    "description": "Runs it",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "cmd": { "type": "str" },
+        "args": { "type": "array", "description": "Arguments" },
+        "options": { "type": "object", "description": "Options" }
+      },
+      "required": ["cmd", "timeout"],
+      "examples": [{ "cmd": 42 }]
+    }
+  },
+  {
+    "name": "get user",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "getUser",
+    "description": "Fetch a user profile by id from the directory service.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "id": { "type": "string", "description": "User id", "pattern": "([a-z" } },
+      "required": ["id"]
+    }
+  },
+  {
+    "name": "get_user",
+    "description": "Fetch a user profile by id from the directory service.",
+    "inputSchema": { "type": "object", "properties": { "id": { "type": "string", "description": "User id" } } }
+  }
+]

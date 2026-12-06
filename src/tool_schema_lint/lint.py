@@ -1,0 +1,196 @@
+"""Load tool definitions in OpenAI, Anthropic, or MCP shape, and lint them."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from .validate import JSON_TYPES, validate
+
+NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
+VAGUE_NAMES = {"run", "do", "process", "handle", "execute", "tool", "helper", "action", "call", "function", "util", "misc", "data", "go"}
+TYPELESS_OK = {"enum", "const", "anyOf", "oneOf", "allOf", "$ref", "not"}
+
+
+class LoadError(Exception):
+    """The input is not a recognizable tool definition document."""
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: Any
+    schema: Any
+    fmt: str           # "openai" | "anthropic" | "mcp" | "openai-legacy"
+    location: str      # JSON pointer of the tool in the input document
+    strict: bool = False
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    severity: str      # "error" | "warning"
+    tool: str
+    path: str          # JSON-pointer-ish location inside the tool schema ("" = the tool itself)
+    message: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {"code": self.code, "severity": self.severity, "tool": self.tool, "path": self.path, "message": self.message}
+
+
+def _one(obj: Any, loc: str) -> Tool | None:
+    if not isinstance(obj, dict):
+        return None
+    if obj.get("type") == "function" and isinstance(obj.get("function"), dict):
+        fn = obj["function"]
+        return Tool(str(fn.get("name", "")), fn.get("description"), fn.get("parameters", {"type": "object", "properties": {}}), "openai", loc, bool(fn.get("strict")))
+    if "name" in obj and "input_schema" in obj:
+        return Tool(str(obj["name"]), obj.get("description"), obj["input_schema"], "anthropic", loc)
+    if "name" in obj and "inputSchema" in obj:
+        return Tool(str(obj["name"]), obj.get("description"), obj["inputSchema"], "mcp", loc)
+    if "name" in obj and "parameters" in obj:
+        return Tool(str(obj["name"]), obj.get("description"), obj["parameters"], "openai-legacy", loc, bool(obj.get("strict")))
+    return None
+
+
+def load_tools(doc: Any) -> list[Tool]:
+    """Accept a single tool, a list of tools, ``{"tools": [...]}``, ``{"functions": [...]}``, or an MCP ``tools/list`` response."""
+    if isinstance(doc, dict) and isinstance(doc.get("result"), dict) and "tools" in doc["result"]:
+        return load_tools(doc["result"])
+    if isinstance(doc, dict):
+        for key in ("tools", "functions"):
+            if isinstance(doc.get(key), list):
+                tools = [_one(t, f"/{key}/{i}") for i, t in enumerate(doc[key])]
+                bad = [i for i, t in enumerate(tools) if t is None]
+                if bad:
+                    raise LoadError(f"/{key}/{bad[0]} is not a recognizable tool definition")
+                return [t for t in tools if t]
+        single = _one(doc, "")
+        if single:
+            return [single]
+    if isinstance(doc, list):
+        tools = [_one(t, f"/{i}") for i, t in enumerate(doc)]
+        bad = [i for i, t in enumerate(tools) if t is None]
+        if bad:
+            raise LoadError(f"/{bad[0]} is not a recognizable tool definition")
+        return [t for t in tools if t]
+    raise LoadError("expected a tool, a list of tools, or an object with a 'tools' list (OpenAI, Anthropic, or MCP format)")
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[_\-\s]", "", name).lower()
+
+
+def _walk(schema: Any, path: str, tool: str, out: list[Finding], strict: bool, depth: int = 0, branch: bool = False) -> None:
+    """Recursively lint a schema node. ``branch`` marks anyOf/oneOf/allOf members, which need no own description."""
+    if not isinstance(schema, dict):
+        if not isinstance(schema, bool):
+            out.append(Finding("TSL009", "error", tool, path, f"schema must be an object, got {type(schema).__name__}"))
+        return
+    t = schema.get("type")
+    types = t if isinstance(t, list) else ([t] if t is not None else [])
+    for x in types:
+        if x not in JSON_TYPES:
+            out.append(Finding("TSL009", "error", tool, path, f"unknown type {x!r} (valid: {', '.join(sorted(JSON_TYPES))})"))
+    if not types and depth > 0 and not branch and not (TYPELESS_OK & schema.keys()):
+        out.append(Finding("TSL008", "warning", tool, path, "property has no 'type'; models guess the shape"))
+    if depth > 0 and not branch and not schema.get("description") and "$ref" not in schema:
+        out.append(Finding("TSL007", "warning", tool, path, "property has no description; models rely on it to fill the value"))
+    if "enum" in schema:
+        enum = schema["enum"]
+        if not isinstance(enum, list) or not enum:
+            out.append(Finding("TSL011", "error", tool, path, "enum must be a non-empty array"))
+        elif len({repr(v) for v in enum}) != len(enum):
+            out.append(Finding("TSL011", "warning", tool, path, "enum has duplicate values"))
+    if isinstance(schema.get("pattern"), str):
+        try:
+            re.compile(schema["pattern"])
+        except re.error as exc:
+            out.append(Finding("TSL016", "error", tool, path, f"invalid regex pattern: {exc}"))
+    if "array" in types:
+        if "items" not in schema:
+            out.append(Finding("TSL010", "warning", tool, path, "array has no 'items' schema"))
+        else:
+            _walk(schema["items"], f"{path}/items", tool, out, strict, depth + 1, branch=True)
+    props = schema.get("properties")
+    if "object" in types or props is not None:
+        if props is not None and not isinstance(props, dict):
+            out.append(Finding("TSL009", "error", tool, path, "'properties' must be an object"))
+            props = {}
+        props = props or {}
+        if depth > 0 and not props and "additionalProperties" not in schema:
+            out.append(Finding("TSL013", "warning", tool, path, "object with no properties; describe the expected keys or set additionalProperties"))
+        required = schema.get("required", [])
+        if not isinstance(required, list):
+            out.append(Finding("TSL006", "error", tool, path, "'required' must be an array"))
+            required = []
+        for r in required:
+            if r not in props:
+                out.append(Finding("TSL006", "error", tool, path, f"required property {r!r} is not defined in properties"))
+        if len(set(map(str, required))) != len(required):
+            out.append(Finding("TSL006", "warning", tool, path, "'required' lists a property twice"))
+        if strict:
+            missing = [p for p in props if p not in required]
+            if missing:
+                out.append(Finding("TSL014", "error", tool, path, f"strict mode: every property must be required (missing: {', '.join(missing)}); use a 'null' type for optional ones"))
+            if schema.get("additionalProperties") is not False:
+                out.append(Finding("TSL014", "error", tool, path, "strict mode: objects must set additionalProperties: false"))
+        extra = schema.get("additionalProperties")
+        if isinstance(extra, dict):
+            _walk(extra, f"{path}/additionalProperties", tool, out, strict, depth + 1, branch=True)
+        for key, sub in props.items():
+            _walk(sub, f"{path}/properties/{key}", tool, out, strict, depth + 1)
+    for key in ("anyOf", "oneOf", "allOf"):
+        if isinstance(schema.get(key), list):
+            for i, sub in enumerate(schema[key]):
+                _walk(sub, f"{path}/{key}/{i}", tool, out, strict, depth + 1, branch=True)
+
+
+def lint_tool(tool: Tool) -> list[Finding]:
+    out: list[Finding] = []
+    n = tool.name or "(unnamed)"
+    if not NAME_RE.match(tool.name):
+        out.append(Finding("TSL001", "error", n, "", "name must match ^[a-zA-Z0-9_-]{1,64}$ (OpenAI and Anthropic reject other names)"))
+    elif tool.name.lower() in VAGUE_NAMES:
+        out.append(Finding("TSL012", "warning", n, "", f"name {tool.name!r} is too generic; use verb_noun like search_issues"))
+    desc = tool.description
+    if not isinstance(desc, str) or not desc.strip():
+        out.append(Finding("TSL003", "error", n, "", "tool has no description; the model cannot tell when to call it"))
+    elif len(desc.strip()) < 20:
+        out.append(Finding("TSL004", "warning", n, "", f"description is very short ({len(desc.strip())} chars); say what it does and when to use it"))
+    schema = tool.schema
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        out.append(Finding("TSL005", "error", n, "", "parameters schema must be an object with \"type\": \"object\""))
+    if isinstance(schema, dict):
+        _walk(schema, "", n, out, tool.strict)
+        examples = schema.get("examples")
+        if examples is not None:
+            if not isinstance(examples, list):
+                out.append(Finding("TSL020", "error", n, "/examples", "'examples' must be an array of example argument objects"))
+            else:
+                for i, ex in enumerate(examples):
+                    for err in validate(ex, schema):
+                        out.append(Finding("TSL020", "error", n, f"/examples/{i}", f"example does not match the schema: {err}"))
+    return out
+
+
+def lint_tools(tools: list[Tool], disable: set[str] | None = None) -> list[Finding]:
+    """Lint a set of tools, including cross-tool checks (duplicates, near-duplicate names)."""
+    out: list[Finding] = []
+    seen: dict[str, str] = {}
+    normed: dict[str, str] = {}
+    for tool in tools:
+        out.extend(lint_tool(tool))
+        if tool.name in seen:
+            out.append(Finding("TSL002", "error", tool.name, "", f"duplicate tool name (also at {seen[tool.name] or '/'})"))
+        else:
+            seen[tool.name] = tool.location
+            if not NAME_RE.match(tool.name):
+                continue  # already an error; do not use it as a similarity anchor
+            key = _norm(tool.name)
+            if key in normed and normed[key] != tool.name:
+                out.append(Finding("TSL015", "warning", tool.name, "", f"name is confusingly similar to {normed[key]!r}"))
+            normed.setdefault(key, tool.name)
+    disable = disable or set()
+    return [f for f in out if f.code not in disable]

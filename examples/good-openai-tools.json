@@ -1,0 +1,23 @@
+{
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "search_issues",
+        "description": "Search the project's issue tracker by keyword. Use when the user asks about known bugs or feature requests.",
+        "strict": true,
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "Keywords to search for" },
+            "state": { "type": ["string", "null"], "enum": ["open", "closed", null], "description": "Filter by state, or null for all" },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Maximum results to return" }
+          },
+          "required": ["query", "state", "limit"],
+          "additionalProperties": false,
+          "examples": [{ "query": "login timeout", "state": "open", "limit": 10 }]
+        }
+      }
+    }
+  ]
+}
