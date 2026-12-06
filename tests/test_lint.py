@@ -72,6 +72,31 @@ def test_strict_mode():
     assert any("missing: unit" in m for m in msgs) and any("additionalProperties" in m for m in msgs)
 
 
+@pytest.mark.parametrize(
+    ("property_schema", "expected_problem"),
+    [
+        ({"type": "integer", "default": 10}, None),
+        ({"type": "integer", "default": 0}, None),
+        ({"type": ["integer", "null"], "default": None}, None),
+        ({"type": "integer", "default": "10"}, "expected integer"),
+        ({"type": "string", "enum": ["brief", "full"], "default": "other"}, "not one of"),
+        ({"type": "integer", "minimum": 1, "default": 0}, "minimum"),
+    ],
+)
+def test_property_default_validates_against_own_schema(property_schema, expected_problem):
+    schema = {"type": "object", "properties": {"limit": {"description": "Limit", **property_schema}}}
+    findings = lint_tools(load_tools(mcp(schema=schema)))
+
+    if expected_problem is None:
+        assert findings == []
+    else:
+        finding, = findings
+        assert (finding.code, finding.severity, finding.path) == (
+            "TSL019", "error", "/properties/limit/default",
+        )
+        assert expected_problem in finding.message
+
+
 def test_examples_are_validated():
     s = {"type": "object", "properties": {"n": {"type": "integer", "description": "N", "maximum": 3}}, "required": ["n"], "examples": [{"n": 2}, {"n": 9}, {}]}
     bad = [f for f in lint_tools(load_tools(mcp(schema=s))) if f.code == "TSL020"]
