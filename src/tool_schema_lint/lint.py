@@ -103,6 +103,13 @@ def _walk(schema: Any, path: str, tool: str, out: list[Finding], strict: bool, d
             out.append(Finding("TSL011", "error", tool, path, "enum must be a non-empty array"))
         elif len({repr(v) for v in enum}) != len(enum):
             out.append(Finding("TSL011", "warning", tool, path, "enum has duplicate values"))
+    if "default" in schema:
+        try:
+            problems = validate(schema["default"], schema)
+        except TypeError:
+            problems = ["schema contains an invalid constraint"]
+        if problems:
+            out.append(Finding("TSL019", "error", tool, f"{path}/default", f"default does not match the schema: {problems[0]}"))
     if isinstance(schema.get("pattern"), str):
         try:
             re.compile(schema["pattern"])
