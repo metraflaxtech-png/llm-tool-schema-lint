@@ -38,3 +38,33 @@ def test_combinators_and_booleans():
     assert validate("x", {"allOf": [{"type": "string"}, {"minLength": 2}]})
     assert validate(1, True) == [] and validate(1, False) == ["$: no value allowed"]
     assert validate(2.0, {"type": "integer"}) == []
+
+
+def test_local_ref_and_recursive_ref():
+    schema = {
+        "type": "object",
+        "properties": {"node": {"$ref": "#/$defs/Node"}},
+        "required": ["node"],
+        "$defs": {
+            "Node": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "child": {"$ref": "#/$defs/Node"},
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            }
+        },
+    }
+    assert validate({"node": {"name": "root", "child": {"name": "leaf"}}}, schema) == []
+    errors = validate({"node": {"name": 1}}, schema)
+    assert any("expected string" in e for e in errors)
+    missing = validate({"node": {"name": "x", "child": {}}}, schema)
+    assert any("missing required property 'name'" in e for e in missing)
+
+
+def test_unresolvable_ref_reports_error():
+    schema = {"$ref": "#/$defs/Nope", "$defs": {}}
+    errors = validate({"x": 1}, schema)
+    assert errors and "unresolvable $ref" in errors[0]

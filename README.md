@@ -77,6 +77,7 @@ Use `-` to read from stdin, `--format json` for machine-readable output, and `--
 | TSL014 | error | OpenAI `strict: true`: every property required and `additionalProperties: false` at every level |
 | TSL015 | warning | Names that differ only by case or separator (`get_user` vs `getUser`) |
 | TSL016 | error | `pattern` is a valid regex |
+| TSL017 | error | Local `$ref` (`#/$defs/...` or `#/definitions/...`) resolves inside the tool schema |
 | TSL019 | error | Each default validates against its own schema node |
 | TSL020 | error | Every entry in the schema's `examples` array validates against the schema |
 
