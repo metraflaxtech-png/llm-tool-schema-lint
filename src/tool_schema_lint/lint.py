@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .validate import JSON_TYPES, validate
+from .validate import JSON_TYPES, resolve_local_ref, validate, _UNRESOLVED
 
 NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 VAGUE_NAMES = {"run", "do", "process", "handle", "execute", "tool", "helper", "action", "call", "function", "util", "misc", "data", "go"}
@@ -82,12 +82,18 @@ def _norm(name: str) -> str:
     return re.sub(r"[_\-\s]", "", name).lower()
 
 
-def _walk(schema: Any, path: str, tool: str, out: list[Finding], strict: bool, depth: int = 0, branch: bool = False) -> None:
+def _walk(schema: Any, path: str, tool: str, out: list[Finding], strict: bool, depth: int = 0, branch: bool = False, root: Any | None = None) -> None:
     """Recursively lint a schema node. ``branch`` marks anyOf/oneOf/allOf members, which need no own description."""
     if not isinstance(schema, dict):
         if not isinstance(schema, bool):
             out.append(Finding("TSL009", "error", tool, path, f"schema must be an object, got {type(schema).__name__}"))
         return
+    if root is None:
+        root = schema
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        if resolve_local_ref(root, ref) is _UNRESOLVED:
+            out.append(Finding("TSL017", "error", tool, path, f"$ref {ref!r} does not resolve (only local #/$defs/... and #/definitions/... are supported)"))
     t = schema.get("type")
     types = t if isinstance(t, list) else ([t] if t is not None else [])
     for x in types:
@@ -119,7 +125,7 @@ def _walk(schema: Any, path: str, tool: str, out: list[Finding], strict: bool, d
         if "items" not in schema:
             out.append(Finding("TSL010", "warning", tool, path, "array has no 'items' schema"))
         else:
-            _walk(schema["items"], f"{path}/items", tool, out, strict, depth + 1, branch=True)
+            _walk(schema["items"], f"{path}/items", tool, out, strict, depth + 1, branch=True, root=root)
     props = schema.get("properties")
     if "object" in types or props is not None:
         if props is not None and not isinstance(props, dict):
@@ -145,13 +151,19 @@ def _walk(schema: Any, path: str, tool: str, out: list[Finding], strict: bool, d
                 out.append(Finding("TSL014", "error", tool, path, "strict mode: objects must set additionalProperties: false"))
         extra = schema.get("additionalProperties")
         if isinstance(extra, dict):
-            _walk(extra, f"{path}/additionalProperties", tool, out, strict, depth + 1, branch=True)
+            _walk(extra, f"{path}/additionalProperties", tool, out, strict, depth + 1, branch=True, root=root)
         for key, sub in props.items():
-            _walk(sub, f"{path}/properties/{key}", tool, out, strict, depth + 1)
+            _walk(sub, f"{path}/properties/{key}", tool, out, strict, depth + 1, root=root)
     for key in ("anyOf", "oneOf", "allOf"):
         if isinstance(schema.get(key), list):
             for i, sub in enumerate(schema[key]):
-                _walk(sub, f"{path}/{key}/{i}", tool, out, strict, depth + 1, branch=True)
+                _walk(sub, f"{path}/{key}/{i}", tool, out, strict, depth + 1, branch=True, root=root)
+    if depth == 0:
+        for bucket in ("$defs", "definitions"):
+            defs = schema.get(bucket)
+            if isinstance(defs, dict):
+                for key, sub in defs.items():
+                    _walk(sub, f"{path}/{bucket}/{key}", tool, out, strict, depth + 1, root=root)
 
 
 def lint_tool(tool: Tool) -> list[Finding]:

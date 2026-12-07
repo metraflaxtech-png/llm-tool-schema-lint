@@ -115,3 +115,58 @@ def test_cross_tool_rules_and_disable():
 def test_non_dict_property_schema():
     s = {"type": "object", "properties": {"a": "string"}}
     assert "TSL009" in codes(lint_tools([Tool("ok_name", "A long enough description here.", s, "mcp", "")]))
+
+
+def test_local_refs_are_resolved_and_linted():
+    schema = {
+        "type": "object",
+        "properties": {
+            "filter": {"$ref": "#/$defs/Filter", "description": "Filter"},
+        },
+        "$defs": {
+            "Filter": {
+                "type": "object",
+                "description": "A search filter",
+                "properties": {
+                    "q": {"type": "string", "description": "Query text"},
+                },
+                "required": ["q"],
+                "examples": [{"q": "hello"}],
+            }
+        },
+    }
+    assert lint_tools(load_tools(mcp(schema=schema))) == []
+
+
+def test_missing_ref_is_tsl017():
+    schema = {
+        "type": "object",
+        "properties": {
+            "filter": {"$ref": "#/$defs/Missing", "description": "Filter"},
+        },
+        "$defs": {},
+    }
+    found = lint_tools(load_tools(mcp(schema=schema)))
+    assert "TSL017" in codes(found)
+    assert any("Missing" in f.message for f in found if f.code == "TSL017")
+
+
+def test_recursive_ref_does_not_hang():
+    schema = {
+        "type": "object",
+        "properties": {
+            "node": {"$ref": "#/$defs/Node", "description": "Tree node"},
+        },
+        "$defs": {
+            "Node": {
+                "type": "object",
+                "description": "A tree node",
+                "properties": {
+                    "name": {"type": "string", "description": "Name"},
+                    "child": {"$ref": "#/$defs/Node", "description": "Optional child"},
+                },
+            }
+        },
+    }
+    findings = lint_tools(load_tools(mcp(schema=schema)))
+    assert "TSL017" not in codes(findings)
