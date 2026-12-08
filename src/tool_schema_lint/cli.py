@@ -17,11 +17,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("files", nargs="*", help="JSON files with tool definitions ('-' for stdin)")
     p.add_argument("--mcp", metavar="COMMAND", help="Lint the tools of an MCP stdio server, e.g. --mcp 'npx -y @modelcontextprotocol/server-everything'")
     p.add_argument("--timeout", type=float, default=20.0, help="Seconds to wait for an MCP server (default 20)")
-    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.add_argument("--format", choices=["text", "json", "github"], default="text")
     p.add_argument("--strict", action="store_true", help="Exit 1 on warnings too")
     p.add_argument("--disable", default="", help="Comma-separated rule codes to skip, e.g. TSL007,TSL012")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
+
+
+def _github_escape(value: str, *, property_value: bool = False) -> str:
+    value = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    if property_value:
+        value = value.replace(":", "%3A").replace(",", "%2C")
+    return value
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,37 +37,44 @@ def main(argv: list[str] | None = None) -> int:
         print("error: give one or more JSON files, '-' for stdin, or --mcp COMMAND", file=sys.stderr)
         return 2
     disable = {c.strip().upper() for c in args.disable.split(",") if c.strip()}
-    results: list[tuple[str, int, list[Finding]]] = []
-    sources: list[tuple[str, object]] = []
+    results: list[tuple[str, str | None, int, list[Finding]]] = []
+    sources: list[tuple[str, str | None, object]] = []
     try:
         for f in args.files:
             text = sys.stdin.read() if f == "-" else Path(f).read_text(encoding="utf-8")
             try:
-                sources.append((f, json.loads(text)))
+                sources.append((f, None if f == "-" else f, json.loads(text)))
             except ValueError as exc:
                 raise LoadError(f"{f}: invalid JSON: {exc}") from exc
         if args.mcp:
-            sources.append((f"mcp:{Path(args.mcp.split()[0]).name}", fetch_tools(args.mcp, args.timeout)))
-        for label, doc in sources:
+            sources.append((f"mcp:{Path(args.mcp.split()[0]).name}", None, fetch_tools(args.mcp, args.timeout)))
+        for label, file_path, doc in sources:
             try:
                 tools = load_tools(doc)
             except LoadError as exc:
                 raise LoadError(f"{label}: {exc}") from exc
-            results.append((label, len(tools), lint_tools(tools, disable)))
+            results.append((label, file_path, len(tools), lint_tools(tools, disable)))
     except (LoadError, McpError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    all_findings = [f for _, _, fs in results for f in fs]
+    all_findings = [f for _, _, _, fs in results for f in fs]
     errors = sum(f.severity == "error" for f in all_findings)
     warnings = len(all_findings) - errors
     if args.format == "json":
-        print(json.dumps({"sources": [{"source": s, "tools": n, "findings": [f.as_dict() for f in fs]} for s, n, fs in results],
+        print(json.dumps({"sources": [{"source": s, "tools": n, "findings": [f.as_dict() for f in fs]} for s, _, n, fs in results],
                           "errors": errors, "warnings": warnings}, indent=2))
     else:
-        for label, n, fs in results:
+        for label, file_path, _, fs in results:
             for f in fs:
                 where = f"{f.tool}{f.path}" if f.path else f.tool
-                print(f"{label}: {where}: {f.severity} {f.code} {f.message}")
-        total = sum(n for _, n, _ in results)
+                if args.format == "github":
+                    properties = f"title={f.code}"
+                    if file_path is not None:
+                        properties += f",file={_github_escape(file_path, property_value=True)}"
+                    message = _github_escape(f"{where}: {f.message}")
+                    print(f"::{f.severity} {properties}::{message}")
+                else:
+                    print(f"{label}: {where}: {f.severity} {f.code} {f.message}")
+        total = sum(n for _, _, n, _ in results)
         print(f"{total} tool(s) checked: {errors} error(s), {warnings} warning(s)")
     return 1 if errors or (args.strict and warnings) else 0

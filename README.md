@@ -98,10 +98,14 @@ Put sample arguments in the standard JSON Schema `examples` keyword and the lint
 
 ```yaml
 - run: pipx install git+https://github.com/metraflaxtech-png/llm-tool-schema-lint.git
-- run: llm-tool-schema-lint --strict tools/*.json
+- run: llm-tool-schema-lint --strict --format github tools/*.json
 # or, for an MCP server in this repo:
 - run: llm-tool-schema-lint --strict --mcp "python -m my_server"
 ```
+
+`--format github` emits GitHub Actions error and warning annotations, with a
+file reference for JSON file inputs. Stdin and MCP server inputs have no file
+reference. The usual summary and exit codes are unchanged.
 
 ## Python API
 
