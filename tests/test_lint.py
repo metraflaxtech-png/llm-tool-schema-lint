@@ -170,3 +170,33 @@ def test_recursive_ref_does_not_hang():
     }
     findings = lint_tools(load_tools(mcp(schema=schema)))
     assert "TSL017" not in codes(findings)
+
+
+@pytest.mark.parametrize(("length", "warn"), [(1023, False), (1024, False), (1025, True)])
+def test_tool_description_length(length, warn):
+    findings = lint_tools(load_tools(mcp(desc="界" * length)))
+    assert [(f.code, f.severity, f.path) for f in findings] == (
+        [("TSL018", "warning", "")] if warn else []
+    )
+
+
+@pytest.mark.parametrize(("length", "warn"), [(299, False), (300, False), (301, True)])
+def test_property_description_length(length, warn):
+    schema = {"type": "object", "properties": {"group": {
+        "type": "object", "description": "A group of options",
+        "properties": {"value": {"type": "string", "description": "界" * length}},
+    }}}
+    findings = lint_tools(load_tools(mcp(schema=schema)))
+    assert [(f.code, f.severity, f.path) for f in findings] == (
+        [("TSL018", "warning", "/properties/group/properties/value")] if warn else []
+    )
+
+
+def test_length_warning_only_applies_to_tools_and_named_properties():
+    long_text = "a" * 1025
+    schema = {"type": "object", "description": long_text, "properties": {"items": {
+        "type": "array", "description": "A list of strings",
+        "items": {"type": "string", "description": long_text},
+    }}}
+    assert lint_tools(load_tools(mcp(schema=schema))) == []
+    assert lint_tools(load_tools(mcp(desc=long_text)), {"TSL018"}) == []
