@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "llm-tool-schema-lint"
-version = "0.2.0"
+version = "0.3.0"
 description = "Lint LLM function-calling and MCP tool schemas (OpenAI, Anthropic, MCP): missing descriptions, broken JSON Schema, strict-mode violations, examples that do not validate. Zero dependencies."
 readme = "README.md"
 license = "MIT"
