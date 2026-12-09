@@ -67,3 +67,56 @@ def test_mcp_errors(tmp_path):
     dies = tmp_path / "dies.py"
     dies.write_text("import sys\nsys.exit(0)\n")
     assert main(["--mcp", f"{sys.executable} {dies}"]) == 2
+
+
+def test_github_format_annotates_file_findings(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    file = Path("tools,100%.json")
+    file.write_text(json.dumps({
+        "name": "lookup_word",
+        "description": "Look a word up.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"q\nnext": {"type": "string"}},
+            "required": ["missing%"],
+        },
+    }), encoding="utf-8")
+
+    assert main([str(file), "--format", "github"]) == 1
+    out = capsys.readouterr()
+    assert out.err == ""
+    assert out.out.splitlines() == [
+        "::warning title=TSL004,file=tools%2C100%25.json::lookup_word: description is very short"
+        " (15 chars); say what it does and when to use it",
+        "::error title=TSL006,file=tools%2C100%25.json::lookup_word:"
+        " required property 'missing%25' is not defined in properties",
+        "::warning title=TSL007,file=tools%2C100%25.json::lookup_word/properties/q%0Anext:"
+        " property has no description; models rely on it to fill the value",
+        "1 tool(s) checked: 1 error(s), 2 warning(s)",
+    ]
+
+
+def test_github_format_stdin_omits_file_and_preserves_strict(monkeypatch, capsys):
+    import io
+
+    tool = {"name": "lookup_word", "description": "Look a word up.", "inputSchema": {"type": "object"}}
+    expected = [
+        "::warning title=TSL004::lookup_word: description is very short"
+        " (15 chars); say what it does and when to use it",
+        "1 tool(s) checked: 0 error(s), 1 warning(s)",
+    ]
+    for flags, status in (([], 0), (["--strict"], 1)):
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(tool)))
+        assert main(["-", "--format", "github", *flags]) == status
+        assert capsys.readouterr().out.splitlines() == expected
+
+
+def test_github_format_mcp_omits_file(capsys):
+    assert main(["--mcp", f"{sys.executable} {FAKE}", "--format", "github"]) == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "::warning title=TSL012::do: name 'do' is too generic; use verb_noun like search_issues",
+        "::error title=TSL003::do: tool has no description; the model cannot tell when to call it",
+        "::warning title=TSL008::do/properties/x: property has no 'type'; models guess the shape",
+        "::warning title=TSL007::do/properties/x: property has no description; models rely on it to fill the value",
+        "2 tool(s) checked: 1 error(s), 3 warning(s)",
+    ]
