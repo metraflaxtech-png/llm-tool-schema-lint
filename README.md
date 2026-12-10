@@ -149,7 +149,7 @@ CI runs on Linux (Python 3.10–3.13), macOS, and Windows. See [CONTRIBUTING.md]
 
 Thanks to everyone who has contributed:
 
-- [@suirindo](https://github.com/suirindo) — TSL019 lint for default values that do not match their schema, and `--format github` for inline GitHub Actions annotations
+- [@suirindo](https://github.com/suirindo) — TSL019 lint for default values that do not match their schema, `--format github` for inline GitHub Actions annotations, and TSL018 warnings for long descriptions
 
 ## License
 
