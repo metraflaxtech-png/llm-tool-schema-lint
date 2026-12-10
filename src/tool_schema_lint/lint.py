@@ -10,6 +10,8 @@ from .validate import JSON_TYPES, resolve_local_ref, validate, _UNRESOLVED
 
 NAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 VAGUE_NAMES = {"run", "do", "process", "handle", "execute", "tool", "helper", "action", "call", "function", "util", "misc", "data", "go"}
+MAX_TOOL_DESCRIPTION_LENGTH = 1024
+MAX_PROPERTY_DESCRIPTION_LENGTH = 300
 TYPELESS_OK = {"enum", "const", "anyOf", "oneOf", "allOf", "$ref", "not"}
 
 
@@ -153,7 +155,12 @@ def _walk(schema: Any, path: str, tool: str, out: list[Finding], strict: bool, d
         if isinstance(extra, dict):
             _walk(extra, f"{path}/additionalProperties", tool, out, strict, depth + 1, branch=True, root=root)
         for key, sub in props.items():
-            _walk(sub, f"{path}/properties/{key}", tool, out, strict, depth + 1, root=root)
+            property_path = f"{path}/properties/{key}"
+            desc = sub.get("description") if isinstance(sub, dict) else None
+            if isinstance(desc, str) and len(desc) > MAX_PROPERTY_DESCRIPTION_LENGTH:
+                out.append(Finding("TSL018", "warning", tool, property_path,
+                                   f"property description is {len(desc)} chars; keep it at or below {MAX_PROPERTY_DESCRIPTION_LENGTH}"))
+            _walk(sub, property_path, tool, out, strict, depth + 1, root=root)
     for key in ("anyOf", "oneOf", "allOf"):
         if isinstance(schema.get(key), list):
             for i, sub in enumerate(schema[key]):
@@ -178,6 +185,9 @@ def lint_tool(tool: Tool) -> list[Finding]:
         out.append(Finding("TSL003", "error", n, "", "tool has no description; the model cannot tell when to call it"))
     elif len(desc.strip()) < 20:
         out.append(Finding("TSL004", "warning", n, "", f"description is very short ({len(desc.strip())} chars); say what it does and when to use it"))
+    elif len(desc) > MAX_TOOL_DESCRIPTION_LENGTH:
+        out.append(Finding("TSL018", "warning", n, "",
+                           f"tool description is {len(desc)} chars; keep it at or below {MAX_TOOL_DESCRIPTION_LENGTH}"))
     schema = tool.schema
     if not isinstance(schema, dict) or schema.get("type") != "object":
         out.append(Finding("TSL005", "error", n, "", "parameters schema must be an object with \"type\": \"object\""))
