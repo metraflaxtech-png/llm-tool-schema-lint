@@ -112,6 +112,23 @@ def test_cross_tool_rules_and_disable():
     assert "TSL015" not in codes(lint_tools(tools, disable={"TSL015"}))
 
 
+@pytest.mark.parametrize(
+    ("names", "later"),
+    [
+        (["search_docs", "read_note"], []),
+        (["search_docs", "Search_docs"], []),
+        (["search_docs", "search_docs"], ["/tools/1"]),
+        (["search_docs", "read_note", "search_docs", "search_docs"], ["/tools/2", "/tools/3"]),
+    ],
+)
+def test_duplicate_findings_point_to_later_tool_definitions(names, later):
+    tools = load_tools({"tools": [mcp(name) for name in names]})
+    duplicates = [finding for finding in lint_tools(tools) if finding.code == "TSL002"]
+    assert [finding.path for finding in duplicates] == later
+    assert all(finding.severity == "error" and "/tools/0" in finding.message for finding in duplicates)
+    assert "TSL002" not in codes(lint_tools(tools, disable={"TSL002"}))
+
+
 def test_non_dict_property_schema():
     s = {"type": "object", "properties": {"a": "string"}}
     assert "TSL009" in codes(lint_tools([Tool("ok_name", "A long enough description here.", s, "mcp", "")]))
