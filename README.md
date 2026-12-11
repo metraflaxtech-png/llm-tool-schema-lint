@@ -62,7 +62,7 @@ Use `-` to read from stdin, `--format json` for machine-readable output, and `--
 | Code | Severity | Checks |
 | --- | --- | --- |
 | TSL001 | error | Tool name matches `^[a-zA-Z0-9_-]{1,64}$` |
-| TSL002 | error | Duplicate tool names |
+| TSL002 | error | Duplicate tool names (points to each later definition) |
 | TSL003 | error | Tool has a description |
 | TSL004 | warning | Description is more than a few words |
 | TSL005 | error | Parameters schema is `"type": "object"` |

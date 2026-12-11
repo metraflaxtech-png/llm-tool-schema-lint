@@ -212,7 +212,7 @@ def lint_tools(tools: list[Tool], disable: set[str] | None = None) -> list[Findi
     for tool in tools:
         out.extend(lint_tool(tool))
         if tool.name in seen:
-            out.append(Finding("TSL002", "error", tool.name, "", f"duplicate tool name (also at {seen[tool.name] or '/'})"))
+            out.append(Finding("TSL002", "error", tool.name, tool.location, f"duplicate tool name (also at {seen[tool.name] or '/'})"))
         else:
             seen[tool.name] = tool.location
             if not NAME_RE.match(tool.name):
