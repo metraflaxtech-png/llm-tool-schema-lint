@@ -55,7 +55,9 @@ Any of these, in one file or several:
 | MCP tools | `{"name", "description", "inputSchema"}` |
 | Containers | a list of tools, `{"tools": [...]}`, `{"functions": [...]}`, or a raw MCP `tools/list` JSON-RPC response |
 
-Use `-` to read from stdin, `--format json` for machine-readable output, and `--disable TSL007,TSL012` to switch rules off.
+Use `-` to read JSON from stdin, `--format json` for machine-readable output, and `--disable TSL007,TSL012` to switch rules off.
+For `.yaml` and `.yml` files, install the optional parser with
+`pip install 'llm-tool-schema-lint[yaml]'`. JSON input does not require it.
 
 ## Rules
 

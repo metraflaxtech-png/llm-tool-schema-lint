@@ -14,7 +14,7 @@ from .mcp_client import McpError, fetch_tools
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="llm-tool-schema-lint", description="Lint LLM function-calling / tool-use / MCP tool schemas (OpenAI, Anthropic, MCP formats).")
-    p.add_argument("files", nargs="*", help="JSON files with tool definitions ('-' for stdin)")
+    p.add_argument("files", nargs="*", help="JSON or YAML files with tool definitions ('-' for JSON on stdin)")
     p.add_argument("--mcp", metavar="COMMAND", help="Lint the tools of an MCP stdio server, e.g. --mcp 'npx -y @modelcontextprotocol/server-everything'")
     p.add_argument("--timeout", type=float, default=20.0, help="Seconds to wait for an MCP server (default 20)")
     p.add_argument("--format", choices=["text", "json", "github"], default="text")
@@ -31,10 +31,28 @@ def _github_escape(value: str, *, property_value: bool = False) -> str:
     return value
 
 
+def _load_document(filename: str, text: str) -> object:
+    if Path(filename).suffix.lower() in {".yaml", ".yml"}:
+        try:
+            import yaml
+        except ImportError as exc:
+            raise LoadError(
+                f"{filename}: YAML input requires the yaml extra: pip install 'llm-tool-schema-lint[yaml]'"
+            ) from exc
+        try:
+            return yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise LoadError(f"{filename}: invalid YAML: {exc}") from exc
+    try:
+        return json.loads(text)
+    except ValueError as exc:
+        raise LoadError(f"{filename}: invalid JSON: {exc}") from exc
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if not args.files and not args.mcp:
-        print("error: give one or more JSON files, '-' for stdin, or --mcp COMMAND", file=sys.stderr)
+        print("error: give one or more JSON or YAML files, '-' for JSON on stdin, or --mcp COMMAND", file=sys.stderr)
         return 2
     disable = {c.strip().upper() for c in args.disable.split(",") if c.strip()}
     results: list[tuple[str, str | None, int, list[Finding]]] = []
@@ -42,10 +60,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for f in args.files:
             text = sys.stdin.read() if f == "-" else Path(f).read_text(encoding="utf-8")
-            try:
-                sources.append((f, None if f == "-" else f, json.loads(text)))
-            except ValueError as exc:
-                raise LoadError(f"{f}: invalid JSON: {exc}") from exc
+            sources.append((f, None if f == "-" else f, _load_document(f, text)))
         if args.mcp:
             sources.append((f"mcp:{Path(args.mcp.split()[0]).name}", None, fetch_tools(args.mcp, args.timeout)))
         for label, file_path, doc in sources:

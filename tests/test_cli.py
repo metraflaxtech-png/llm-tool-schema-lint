@@ -1,6 +1,9 @@
+import io
 import json
 import sys
 from pathlib import Path
+
+import pytest
 
 from tool_schema_lint.cli import main
 
@@ -35,9 +38,36 @@ def test_warnings_only_and_strict(tmp_path):
 
 
 def test_stdin(monkeypatch, capsys):
-    import io
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"name": "x y", "inputSchema": {"type": "object"}})))
     assert main(["-"]) == 1
+
+
+@pytest.mark.parametrize("suffix", (".yaml", ".yml"))
+def test_yaml_file(tmp_path, capsys, suffix):
+    yaml = pytest.importorskip("yaml")
+    path = tmp_path / f"tools{suffix}"
+    doc = json.loads((ROOT / "examples/good-openai-tools.json").read_text(encoding="utf-8"))
+
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    assert main([str(path), "--strict"]) == 0
+    assert "0 error(s), 0 warning(s)" in capsys.readouterr().out
+
+    path.write_text("tools: [", encoding="utf-8")
+    assert main([str(path)]) == 2
+    assert "invalid YAML" in capsys.readouterr().err
+
+
+def test_yaml_extra_is_optional(tmp_path, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "yaml", None)
+    path = tmp_path / "tools.yaml"
+    path.write_text("tools: []", encoding="utf-8")
+    assert main([str(path)]) == 2
+    assert "llm-tool-schema-lint[yaml]" in capsys.readouterr().err
+
+    good = ROOT / "examples/good-openai-tools.json"
+    assert main([str(good), "--strict"]) == 0
+    monkeypatch.setattr(sys, "stdin", io.StringIO(good.read_text(encoding="utf-8")))
+    assert main(["-", "--strict"]) == 0
 
 
 def test_usage_errors(tmp_path, capsys):
