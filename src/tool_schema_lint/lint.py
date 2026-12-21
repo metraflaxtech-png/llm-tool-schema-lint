@@ -15,6 +15,9 @@ MAX_PROPERTY_DESCRIPTION_LENGTH = 300
 TYPELESS_OK = {"enum", "const", "anyOf", "oneOf", "allOf", "$ref", "not"}
 
 
+RULE_CODES = {f"TSL{i:03d}" for i in range(1, 21)}
+
+
 class LoadError(Exception):
     """The input is not a recognizable tool definition document."""
 
@@ -204,13 +207,49 @@ def lint_tool(tool: Tool) -> list[Finding]:
     return out
 
 
+def ignore_codes(codes: list[str]) -> set[str]:
+    """Validate explicit suppressions; never silently accept a misspelled rule."""
+    normalized = {code.upper() for code in codes}
+    unknown = normalized - RULE_CODES
+    if unknown or not normalized:
+        raise LoadError("unknown ignore code: " + (", ".join(sorted(unknown)) or "(empty)"))
+    return normalized
+
+
+def _inline_ignores(schema: Any, path: str = ""):
+    """Only read directives on schema nodes, never inside examples or defaults."""
+    if not isinstance(schema, dict):
+        return
+    comment = schema.get("$comment")
+    if isinstance(comment, str):
+        words = comment.split()
+        if words[:1] == ["tsl-ignore"]:
+            yield path, ignore_codes(words[1:])
+    for group in ("properties", "$defs", "definitions"):
+        children = schema.get(group)
+        if isinstance(children, dict):
+            for key, sub in children.items():
+                yield from _inline_ignores(sub, f"{path}/{group}/{key}")
+    for key in ("items", "additionalProperties"):
+        yield from _inline_ignores(schema.get(key), f"{path}/{key}")
+    for key in ("anyOf", "oneOf", "allOf"):
+        branches = schema.get(key)
+        if isinstance(branches, list):
+            for i, sub in enumerate(branches):
+                yield from _inline_ignores(sub, f"{path}/{key}/{i}")
+
+
 def lint_tools(tools: list[Tool], disable: set[str] | None = None) -> list[Finding]:
     """Lint a set of tools, including cross-tool checks (duplicates, near-duplicate names)."""
     out: list[Finding] = []
     seen: dict[str, str] = {}
     normed: dict[str, str] = {}
     for tool in tools:
-        out.extend(lint_tool(tool))
+        scopes = list(_inline_ignores(tool.schema))
+        out.extend(f for f in lint_tool(tool) if not any(
+            f.code in codes and (not path or f.path == path or f.path.startswith(path + "/"))
+            for path, codes in scopes
+        ))
         if tool.name in seen:
             out.append(Finding("TSL002", "error", tool.name, tool.location, f"duplicate tool name (also at {seen[tool.name] or '/'})"))
         else:

@@ -21,6 +21,19 @@ llm-tool-schema-lint --mcp "python -m my_mcp_server" # lint a live MCP server's 
 
 Exit code is `1` when there are errors (`--strict` also fails on warnings), so it drops straight into CI.
 
+### Suppressing a finding
+
+Repeat `--ignore CODE` to omit known findings from all output and the exit
+status, for example `--strict --ignore TSL004 --ignore TSL012`. Unknown
+codes are errors. The existing comma-separated `--disable` option still works.
+
+For one tool or property, add a JSON Schema comment in its input schema:
+`{"type": "string", "$comment": "tsl-ignore TSL007"}`. Use a space-separated
+list for multiple codes. A directive applies to that schema node and its
+descendants, not sibling properties or other tools. Put the comment on the
+root input schema to cover the tool's own findings. Cross-tool rules (for
+example duplicate names) can only be disabled globally.
+
 ## Example output
 
 `llm-tool-schema-lint examples/bad-tools.json`:

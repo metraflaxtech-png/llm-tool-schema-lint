@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .lint import Finding, LoadError, lint_tools, load_tools
+from .lint import Finding, LoadError, ignore_codes, lint_tools, load_tools
 from .mcp_client import McpError, fetch_tools
 
 
@@ -20,6 +20,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", choices=["text", "json", "github"], default="text")
     p.add_argument("--strict", action="store_true", help="Exit 1 on warnings too")
     p.add_argument("--disable", default="", help="Comma-separated rule codes to skip, e.g. TSL007,TSL012")
+    p.add_argument("--ignore", action="append", default=[], metavar="CODE", help="Ignore a rule (repeatable)")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     return p
 
@@ -40,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
     results: list[tuple[str, str | None, int, list[Finding]]] = []
     sources: list[tuple[str, str | None, object]] = []
     try:
+        if args.ignore:
+            disable.update(ignore_codes(args.ignore))
         for f in args.files:
             text = sys.stdin.read() if f == "-" else Path(f).read_text(encoding="utf-8")
             try:

@@ -120,3 +120,29 @@ def test_github_format_mcp_omits_file(capsys):
         "::warning title=TSL007::do/properties/x: property has no description; models rely on it to fill the value",
         "2 tool(s) checked: 1 error(s), 3 warning(s)",
     ]
+
+
+def test_ignore_is_repeatable_and_unknown_code_is_an_error(tmp_path, capsys):
+    doc = {"name": "run", "description": "Short.", "inputSchema": {"type": "object"}}
+    file = tmp_path / "tools.json"
+    file.write_text(json.dumps(doc))
+    assert main([str(file), "--strict", "--ignore", "tsl004", "--ignore", "TSL012", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["sources"][0]["findings"] == []
+    assert main([str(file), "--ignore", "TSL099"]) == 2
+    assert "unknown ignore code: TSL099" in capsys.readouterr().err
+
+
+def test_inline_ignore_is_scoped_and_typo_is_reported(tmp_path, capsys):
+    doc = {"name": "lookup_word", "description": "Short.", "inputSchema": {
+        "type": "object", "$comment": "tsl-ignore TSL004",
+        "properties": {"left": {"type": "string", "$comment": "tsl-ignore TSL007"},
+                       "leftover": {"type": "string"}}}}
+    file = tmp_path / "tools.json"
+    file.write_text(json.dumps(doc))
+    assert main([str(file), "--strict", "--format", "json"]) == 1
+    findings = json.loads(capsys.readouterr().out)["sources"][0]["findings"]
+    assert [(f["code"], f["path"]) for f in findings] == [("TSL007", "/properties/leftover")]
+    doc["inputSchema"]["properties"]["left"]["$comment"] = "tsl-ignore TSL0070"
+    file.write_text(json.dumps(doc))
+    assert main([str(file)]) == 2
+    assert "unknown ignore code: TSL0070" in capsys.readouterr().err
